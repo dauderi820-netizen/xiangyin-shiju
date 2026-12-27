@@ -1,0 +1,16 @@
+# 本地环境
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# 密钥：永远不要进仓库
+.env
+.streamlit/secrets.toml
+
+# 数据/缓存
+*.db
+*.sqlite3
+.DS_Store
+Thumbs.db
