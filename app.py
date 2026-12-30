@@ -22,6 +22,7 @@ import html
 import io
 import json
 import os
+import random
 import wave
 from datetime import datetime
 from pathlib import Path
@@ -183,7 +184,7 @@ PROFICIENCY = ["熟练", "一般", "听得懂但说得少"]
 
 REQUIRED_FIELDS = ["scene", "mandarin_prompt", "dialect_text", "gloss", "pinyin", "tone", "speaker_id", "consent"]
 
-PAGES = ["首页", "采集一条", "复核队列", "数据浏览", "评估看板", "声音卡片", "关于项目"]
+PAGES = ["首页", "采集一条", "复核队列", "数据浏览", "评估看板", "声音卡片", "练习", "关于项目"]
 
 
 # ---------------------------------------------------------------------------
@@ -961,6 +962,99 @@ img{{margin-top:22px;width:180px;height:180px;}}
         st.download_button("⬇️ 下载卡片 HTML", data=html_doc.encode("utf-8"), file_name=f"{rec['id']}_card.html", mime="text/html")
 
 
+def page_practice() -> None:
+    st.markdown('<div class="section-kicker">PRACTICE</div><h1 style="margin:.1rem 0 .2rem;">方言练习</h1>', unsafe_allow_html=True)
+    st.caption("用「已通过」的记录出题：看方言选意思，或看意思猜方言。答对计分，看看你能连对几道。")
+
+    bank = [r for r in RECORDS if r.get("status") == "已通过"
+            and str(r.get("dialect_text", "")).strip()
+            and str(r.get("gloss", "")).strip()]
+    if len(bank) < 4:
+        st.info("练习需要至少 4 条「已通过」且方言、释义都齐全的记录。先在「复核队列」里多通过几条吧。")
+        return
+
+    mode = st.radio("练习模式", ["看方言选意思", "看意思猜方言"], horizontal=True)
+
+    key = "practice_state"
+    if key not in st.session_state or st.session_state[key].get("mode") != mode:
+        st.session_state[key] = {"mode": mode, "score": 0, "total": 0, "q": None, "answered": False}
+    state = st.session_state[key]
+
+    def new_question() -> dict[str, Any]:
+        correct = random.choice(bank)
+        others = [r for r in bank if r.get("id") != correct.get("id")]
+        distractors = random.sample(others, min(3, len(others)))
+        if mode == "看方言选意思":
+            label = "这句成都话是什么意思？"
+            hint = f"提示：场景「{correct['scene']}」"
+            prompt = correct["dialect_text"]
+            answer = correct["gloss"]
+            wrongs = [r["gloss"] for r in distractors]
+        else:
+            label = "这个意思，成都话怎么说？"
+            hint = ""
+            prompt = correct["gloss"]
+            answer = correct["dialect_text"]
+            wrongs = [r["dialect_text"] for r in distractors]
+        wrongs = [w for w in wrongs if w and w != answer]
+        options = [answer] + wrongs[:3]
+        random.shuffle(options)
+        return {"label": label, "hint": hint, "prompt": prompt,
+                "answer": answer, "options": options, "record": correct}
+
+    if state["q"] is None:
+        state["q"] = new_question()
+
+    q = state["q"]
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("已答", f"{state['total']} 题")
+    c2.metric("答对", f"{state['score']} 题")
+    c3.metric("正确率", f"{state['score'] / state['total']:.0%}" if state["total"] else "—")
+
+    st.markdown(f"#### {q['label']}")
+    st.markdown(
+        f'<div style="font-size:1.7rem;font-weight:800;color:#1F3864;margin:.2rem 0 .6rem;">「{esc(q["prompt"])}」</div>',
+        unsafe_allow_html=True,
+    )
+    if q["hint"]:
+        st.caption(q["hint"])
+
+    if not state["answered"]:
+        choice = st.radio("选择答案", q["options"], key=f"practice_choice_{state['total']}",
+                          index=None, label_visibility="collapsed")
+        if st.button("提交答案", type="primary", width="stretch", disabled=choice is None):
+            state["total"] += 1
+            state["last_correct"] = (choice == q["answer"])
+            if state["last_correct"]:
+                state["score"] += 1
+            state["answered"] = True
+            st.rerun()
+    else:
+        rec = q["record"]
+        if state.get("last_correct"):
+            st.success("✅ 答对了！")
+        else:
+            st.error(f"❌ 正确答案是「{q['answer']}」")
+        st.markdown(
+            f'<div class="card"><h3>{esc(rec["dialect_text"])}</h3>'
+            f'<p><b>释义：</b>{esc(rec["gloss"])}</p>'
+            f'<p><b>拼音：</b>{esc(rec["pinyin"])} &nbsp;·&nbsp; <b>声调：</b>{esc(rec["tone"])}</p>'
+            f'<p><b>场景：</b>{esc(rec["scene"])}</p></div>',
+            unsafe_allow_html=True,
+        )
+        b1, b2 = st.columns(2)
+        with b1:
+            if st.button("下一题 →", type="primary", width="stretch"):
+                state["q"] = None
+                state["answered"] = False
+                st.rerun()
+        with b2:
+            if st.button("重新开始", width="stretch"):
+                state.update({"score": 0, "total": 0, "q": None, "answered": False})
+                st.rerun()
+
+
 def page_about() -> None:
     st.markdown('<div class="section-kicker">ABOUT</div><h1 style="margin:.1rem 0 .2rem;">关于项目</h1>', unsafe_allow_html=True)
     st.caption("“乡音拾句”是开题报告的产品原型：不是大词典，而是面向普通年轻人的轻量采集入口。")
@@ -1022,6 +1116,7 @@ PAGE_FUNCS = {
     "数据浏览": page_explore,
     "评估看板": page_eval,
     "声音卡片": page_card,
+    "练习": page_practice,
     "关于项目": page_about,
 }
 PAGE_FUNCS[st.session_state.page]()
